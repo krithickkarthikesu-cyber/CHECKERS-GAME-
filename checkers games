@@ -1,0 +1,224 @@
+import pygame
+import sys
+
+# Constants
+WIDTH, HEIGHT = 800, 800
+ROWS, COLS = 8, 8
+SQUARE_SIZE = WIDTH // COLS
+
+# RGB Colors
+RED = (255, 0, 0)
+WHITE = (255, 255, 255)
+BLACK = (0, 0, 0)
+GREY = (128, 128, 128)
+BLUE = (0, 0, 255)
+
+# Initialize pygame
+pygame.init()
+WIN = pygame.display.set_mode((WIDTH, HEIGHT))
+pygame.display.set_caption('Checkers')
+
+class Piece:
+    PADDING = 15
+    OUTLINE = 2
+
+    def __init__(self, row, col, color):
+        self.row = row
+        self.col = col
+        self.color = color
+        self.king = False
+
+    def draw(self, win):
+        radius = SQUARE_SIZE // 2 - self.PADDING
+        x = self.col * SQUARE_SIZE + SQUARE_SIZE // 2
+        y = self.row * SQUARE_SIZE + SQUARE_SIZE // 2
+        pygame.draw.circle(win, GREY, (x, y), radius + self.OUTLINE)
+        pygame.draw.circle(win, self.color, (x, y), radius)
+        if self.king:
+            pygame.draw.circle(win, BLUE, (x, y), radius // 2)
+
+    def move(self, row, col):
+        self.row = row
+        self.col = col
+
+class Board:
+    def __init__(self):
+        self.board = []
+        self.create_board()
+
+    def draw_squares(self, win):
+        win.fill(BLACK)
+        for row in range(ROWS):
+            for col in range(row % 2, COLS, 2):
+                pygame.draw.rect(win, WHITE, (col*SQUARE_SIZE, row*SQUARE_SIZE, SQUARE_SIZE, SQUARE_SIZE))
+
+    def create_board(self):
+        for row in range(ROWS):
+            self.board.append([])
+            for col in range(COLS):
+                if row < 3 and (row + col) % 2 == 1:
+                    self.board[row].append(Piece(row, col, RED))
+                elif row > 4 and (row + col) % 2 == 1:
+                    self.board[row].append(Piece(row, col, WHITE))
+                else:
+                    self.board[row].append(0)
+
+    def draw(self, win):
+        self.draw_squares(win)
+        for row in range(ROWS):
+            for col in range(COLS):
+                piece = self.board[row][col]
+                if piece != 0:
+                    piece.draw(win)
+
+    def count_pieces(self):
+        red_count = white_count = 0
+        for row in self.board:
+            for piece in row:
+                if piece != 0:
+                    if piece.color == RED:
+                        red_count += 1
+                    else:
+                        white_count += 1
+        return red_count, white_count
+
+def get_row_col_from_mouse(pos):
+    x, y = pos
+    row = y // SQUARE_SIZE
+    col = x // SQUARE_SIZE
+    return row, col
+
+class Game:
+    def __init__(self, win):
+        self._init()
+        self.win = win
+
+    def _init(self):
+        self.selected = None
+        self.board = Board()
+        self.turn = RED
+        self.valid_moves = {}
+        self.winner = None
+
+    def update(self):
+        self.board.draw(self.win)
+        self.draw_valid_moves(self.valid_moves)
+        self.draw_scores()
+        if self.winner:
+            self.display_winner(self.winner)
+        pygame.display.update()
+
+    def draw_valid_moves(self, moves):
+        for move in moves:
+            row, col = move
+            pygame.draw.circle(self.win, BLUE,
+                (col * SQUARE_SIZE + SQUARE_SIZE // 2,
+                 row * SQUARE_SIZE + SQUARE_SIZE // 2), 15)
+
+    def draw_scores(self):
+        font = pygame.font.SysFont('arial', 30)
+        red_score, white_score = self.board.count_pieces()
+        red_text = font.render(f'Red: {red_score}', True, RED)
+        white_text = font.render(f'White: {white_score}', True, WHITE)
+        self.win.blit(red_text, (10, 10))
+        self.win.blit(white_text, (WIDTH - white_text.get_width() - 10, 10))
+
+    def display_winner(self, winner_color):
+        font = pygame.font.SysFont('arial', 50)
+        text = font.render('White Wins!' if winner_color == WHITE else 'Red Wins!', True, BLUE)
+        self.win.blit(text, (WIDTH // 2 - text.get_width() // 2, HEIGHT // 2 - text.get_height() // 2))
+
+    def reset_selection(self):
+        self.selected = None
+        self.valid_moves = {}
+
+    def select(self, row, col):
+        if self.winner:
+            return False
+        if self.selected:
+            result = self._move(row, col)
+            if result:
+                return True
+            else:
+                self.reset_selection()
+                self.select(row, col)
+        piece = self.board.board[row][col]
+        if piece != 0 and piece.color == self.turn:
+            self.selected = piece
+            self.valid_moves = self._get_valid_moves(piece)
+            return True
+        return False
+
+    def _move(self, row, col):
+        piece = self.board.board[row][col]
+        if self.selected and (row, col) in self.valid_moves:
+            self.board.board[self.selected.row][self.selected.col], self.board.board[row][col] = 0, self.selected
+            self.selected.move(row, col)
+
+            if row == 0 and self.selected.color == WHITE:
+                self.selected.king = True
+            elif row == ROWS - 1 and self.selected.color == RED:
+                self.selected.king = True
+
+            skipped = self.valid_moves[(row, col)]
+            if skipped:
+                for s in skipped:
+                    self.board.board[s.row][s.col] = 0
+                self.valid_moves = self._get_valid_moves(self.selected)
+                if any(self.valid_moves.values()):
+                    return True
+
+            self.change_turn()
+            self.check_winner()
+            return True
+        return False
+
+    def _get_valid_moves(self, piece):
+        moves = {}
+        directions = [(-1, -1), (-1, 1), (1, -1), (1, 1)] if piece.king else (
+            [(-1, -1), (-1, 1)] if piece.color == WHITE else [(1, -1), (1, 1)]
+        )
+        for dr, dc in directions:
+            r, c = piece.row + dr, piece.col + dc
+            if 0 <= r < ROWS and 0 <= c < COLS:
+                target = self.board.board[r][c]
+                if target == 0:
+                    moves[(r, c)] = []
+                elif target.color != piece.color:
+                    jump_r, jump_c = r + dr, c + dc
+                    if 0 <= jump_r < ROWS and 0 <= jump_c < COLS and self.board.board[jump_r][jump_c] == 0:
+                        moves[(jump_r, jump_c)] = [target]
+        return moves
+
+    def change_turn(self):
+        self.turn = WHITE if self.turn == RED else RED
+        self.reset_selection()
+
+    def check_winner(self):
+        red, white = self.board.count_pieces()
+        if red == 0:
+            self.winner = WHITE
+        elif white == 0:
+            self.winner = RED
+
+def main():
+    run = True
+    clock = pygame.time.Clock()
+    game = Game(WIN)
+    while run:
+        clock.tick(60)
+        game.update()
+
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                run = False
+
+            if event.type == pygame.MOUSEBUTTONDOWN:
+                pos = pygame.mouse.get_pos()
+                row, col = get_row_col_from_mouse(pos)
+                game.select(row, col)
+    pygame.quit()
+    sys.exit()
+
+if __name__ == "__main__":
+    main()
